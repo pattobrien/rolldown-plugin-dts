@@ -1120,6 +1120,18 @@ test('namespace of a module re-exporting from lib, one chunk per module', async 
   expect(snapshot).toMatchSnapshot()
 })
 
+test('namespace of a module re-exporting a name from a lib re-export', async () => {
+  const cwd = path.resolve(dirname, 'fixtures/namespace-named-re-export-lib')
+  const { snapshot } = await rolldownBuild(
+    ['index.ts'],
+    [dts({ dtsOnly: true })],
+    { cwd },
+    { preserveModules: true },
+  )
+  expect(snapshot).toContain('export import LibType = lib_d_exports.LibType')
+  expect(snapshot).toMatchSnapshot()
+})
+
 test('cyclic import', async () => {
   const cwd = path.resolve(dirname, 'fixtures/cyclic-import')
   const { snapshot } = await rolldownBuild(

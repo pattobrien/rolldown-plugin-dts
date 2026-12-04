@@ -2,7 +2,7 @@ import path from 'node:path'
 import { b, walk } from 'yuku'
 import { is } from 'yuku/utils'
 import { filename_dts_to, RE_DTS } from '../filename.ts'
-import { isInfer, nameOf } from './utils.ts'
+import { isInfer, nameOf, runtimeToTSEntityName } from './utils.ts'
 import type { ChunkExportPlan } from './types.ts'
 import type { RenderedChunk } from 'rolldown'
 import type * as t from 'yuku'
@@ -248,19 +248,44 @@ export function patchTsNamespace(
     const [binding, exports] = result
     if (!exports.properties.length) continue
 
-    const namespaceExport = b.ExportNamedDeclaration({
-      specifiers: exports.properties
-        .filter((property) => property.type === 'Property')
-        .map((property) => {
-          const local = (property.value as t.ArrowFunctionExpression)
-            .body as t.Identifier
-          const exported = property.key as t.Identifier
-          return b.ExportSpecifier({ local, exported })
-        }),
-    })
+    const specifiers: t.ExportSpecifier[] = []
+    const aliases: t.ExportNamedDeclaration[] = []
+    for (const property of exports.properties) {
+      if (property.type !== 'Property') continue
+
+      const local = (property.value as t.ArrowFunctionExpression).body
+      const exported = property.key as t.Identifier
+      if (local.type === 'MemberExpression') {
+        // A: () => b_exports.A
+        // to
+        // export import A = b_exports.A
+        runtimeToTSEntityName(local)
+        aliases.push(
+          b.ExportNamedDeclaration({
+            declaration: b.TSImportEqualsDeclaration({
+              id: exported,
+              moduleReference: local as t.Node as t.TSQualifiedName,
+              importKind: 'value',
+            }),
+          }),
+        )
+      } else {
+        specifiers.push(
+          b.ExportSpecifier({ local: local as t.Identifier, exported }),
+        )
+      }
+    }
+
     nodes[i] = b.TSModuleDeclaration({
       id: binding,
-      body: b.TSModuleBlock({ body: [namespaceExport] }),
+      body: b.TSModuleBlock({
+        body: [
+          ...aliases,
+          ...(specifiers.length
+            ? [b.ExportNamedDeclaration({ specifiers })]
+            : []),
+        ],
+      }),
       kind: 'namespace',
       declare: true,
     })

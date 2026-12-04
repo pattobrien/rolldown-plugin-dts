@@ -484,6 +484,23 @@ export interface Test {
 export {};"
 `;
 
+exports[`namespace of a module re-exporting a name from a lib re-export 1`] = `
+"// index.d.ts
+import { mid_d_exports } from "./mid.js";
+export { mid_d_exports as mid };
+// lib.d.ts
+export * from "stub-lib";
+// mid.d.ts
+import * as lib_d_exports from "./lib.js";
+declare namespace mid_d_exports {
+  export import LibType = lib_d_exports.LibType;
+  export { mid };
+}
+export declare const mid = 1;
+type LibType = lib_d_exports.LibType;
+export { type LibType, mid_d_exports };"
+`;
+
 exports[`namespace of a module re-exporting from lib 1`] = `
 "// index.d.ts
 declare namespace lib_d_exports {
