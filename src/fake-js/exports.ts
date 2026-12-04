@@ -298,6 +298,77 @@ export function resolveAllModuleExports(
   return exportsByModule
 }
 
+/**
+ * Collects the modules that re-export an external module through `export *`,
+ * directly or through the `export *` of another module. Which names such a
+ * module exports is unknown.
+ * The result is shared by all chunks of a build and must not be mutated.
+ */
+export function collectOpenModules(
+  moduleExportsMap: Map<string, ModuleExports>,
+): ReadonlySet<string> {
+  const openModules = new Set<string>()
+
+  let changed = true
+  while (changed) {
+    changed = false
+
+    for (const [id, info] of moduleExportsMap) {
+      if (openModules.has(id)) continue
+
+      const open = info.exportAlls.some(
+        ({ source }) => !source || openModules.has(source),
+      )
+      if (open) {
+        openModules.add(id)
+        changed = true
+      }
+    }
+  }
+
+  return openModules
+}
+
+/**
+ * Finds the name a chunk exports the namespace object of its module under,
+ * when that namespace is the chunk itself.
+ *
+ * `declare namespace` has to list its members, which is impossible for a module
+ * that re-exports an external module through `export *`. A chunk that holds
+ * nothing but that module exports exactly what the module does, so importing
+ * the chunk as a namespace declares the same thing.
+ *
+ * Both the chunk and the chunks importing it decide by this, and they are
+ * rendered in no particular order, so it only reads what all of them know.
+ */
+export function findModuleNamespaceExport(
+  chunk: RenderedChunk,
+  exportsByModule: ResolvedModuleExports,
+  openModules: ReadonlySet<string>,
+): string | undefined {
+  const id = chunk.facadeModuleId
+  if (
+    !id ||
+    !openModules.has(id) ||
+    chunk.moduleIds.length !== 1 ||
+    chunk.moduleIds[0] !== id
+  ) {
+    return
+  }
+
+  const moduleExports = exportsByModule.get(id)
+  if (!moduleExports) return
+
+  const chunkExports = new Set(chunk.exports)
+  for (const name of moduleExports.keys()) {
+    if (!chunkExports.delete(name)) return
+  }
+
+  if (chunkExports.size !== 1) return
+  const [namespaceExport] = chunkExports
+  return namespaceExport
+}
+
 function setExportTypeOnly(
   exports: Map<string, boolean>,
   name: string,

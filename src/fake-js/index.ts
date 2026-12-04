@@ -18,6 +18,8 @@ import {
 } from './dependency.ts'
 import {
   collectModuleExports,
+  collectOpenModules,
+  findModuleNamespaceExport,
   inlineExportDeclaration,
   planChunkExports,
   resolveAllModuleExports,
@@ -25,6 +27,7 @@ import {
 } from './exports.ts'
 import {
   patchImportExport,
+  patchModuleNamespace,
   patchReExport,
   patchTsNamespace,
   rewriteImportExport,
@@ -97,6 +100,7 @@ export function createFakeJsPlugin({
   // and shared by all chunks instead of once per chunk, which is quadratic
   // with one chunk per module (e.g. `preserveModules`).
   let resolvedModuleExports: ResolvedModuleExports | undefined
+  let openModules: ReadonlySet<string> | undefined
   const warnedCjsDtsInputs = new Set<string>()
 
   return {
@@ -109,6 +113,7 @@ export function createFakeJsPlugin({
       declarationMap.clear()
       moduleExportsMap.clear()
       resolvedModuleExports = undefined
+      openModules = undefined
       commentsMap.clear()
       fileCommentsMap.clear()
     },
@@ -522,14 +527,23 @@ export function createFakeJsPlugin({
     }
 
     const { program } = file
+    const exportsByModule = (resolvedModuleExports ??=
+      resolveAllModuleExports(moduleExportsMap))
+    const open = (openModules ??= collectOpenModules(moduleExportsMap))
+
+    program.body = patchModuleNamespace(
+      program.body,
+      chunk,
+      meta.chunks,
+      (chunk) => findModuleNamespaceExport(chunk, exportsByModule, open),
+    )
     program.body = patchTsNamespace(program.body)
     program.body = patchReExport(program.body)
 
-    resolvedModuleExports ??= resolveAllModuleExports(moduleExportsMap)
     const exportPlan = planChunkExports(
       chunk,
       moduleExportsMap,
-      resolvedModuleExports,
+      exportsByModule,
       program.body,
       getDeclaration,
       cjsDefault,

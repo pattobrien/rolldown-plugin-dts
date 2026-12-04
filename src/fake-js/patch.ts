@@ -1,8 +1,10 @@
-import { b } from 'yuku'
+import path from 'node:path'
+import { b, walk } from 'yuku'
 import { is } from 'yuku/utils'
 import { filename_dts_to, RE_DTS } from '../filename.ts'
 import { isInfer, nameOf } from './utils.ts'
 import type { ChunkExportPlan } from './types.ts'
+import type { RenderedChunk } from 'rolldown'
 import type * as t from 'yuku'
 
 /**
@@ -106,6 +108,132 @@ function normalizeTypeOnlyExport(node: t.ExportNamedDeclaration): void {
 }
 
 /**
+ * Declares the namespace of a module as the chunk that holds nothing but that
+ * module, see `findModuleNamespaceExport`.
+ *
+ * The chunk drops the namespace object rolldown built for the module:
+ *
+ * ```js
+ * var a_exports = __exportAll({ x: () => x }, 2)
+ * __reExport(a_exports, import_lib)
+ * export { a_exports, x }
+ * ```
+ *
+ * and the chunks importing it import the chunk itself instead:
+ *
+ * ```js
+ * import { a_exports } from './a.d.ts'
+ * // to
+ * import * as a_exports from './a.d.ts'
+ * ```
+ */
+export function patchModuleNamespace(
+  nodes: t.ProgramStatement[],
+  chunk: RenderedChunk,
+  chunks: Record<string, RenderedChunk>,
+  findNamespaceExport: (chunk: RenderedChunk) => string | undefined,
+): t.ProgramStatement[] {
+  const patched = nodes.flatMap((node) => {
+    if (node.type !== 'ImportDeclaration') return node
+
+    const imported = chunks[importedFileName(node, chunk)]
+    const namespaceExport = imported && findNamespaceExport(imported)
+    if (!namespaceExport) return node
+
+    const index = node.specifiers.findIndex(
+      (specifier) =>
+        specifier.type === 'ImportSpecifier' &&
+        nameOf(specifier.imported) === namespaceExport,
+    )
+    if (index === -1) return node
+
+    const [{ local }] = node.specifiers.splice(index, 1)
+    const namespaceImport = b.ImportDeclaration({
+      specifiers: [b.ImportNamespaceSpecifier({ local })],
+      source: node.source,
+    })
+    return node.specifiers.length ? [namespaceImport, node] : namespaceImport
+  })
+
+  const namespaceExport = findNamespaceExport(chunk)
+  if (!namespaceExport) return patched
+
+  let namespace: string | undefined
+  for (const node of patched) {
+    if (node.type !== 'ExportNamedDeclaration' || node.source) continue
+
+    const index = node.specifiers.findIndex(
+      (specifier) => nameOf(specifier.exported) === namespaceExport,
+    )
+    if (index === -1) continue
+
+    namespace = nameOf(node.specifiers[index].local)
+    node.specifiers.splice(index, 1)
+    break
+  }
+  if (!namespace) return patched
+
+  // the bindings rolldown only imported to copy them into the namespace object
+  const reExported = new Set<string>()
+  const referenced = new Set<string>()
+  const kept = patched.filter((node) => {
+    const exportAll = getExportAllNamespace(node)
+    if (exportAll && exportAll[0].name === namespace) return false
+
+    const reExport = getReExport(node)
+    if (reExport && reExport[0] === namespace) {
+      reExported.add(reExport[1])
+      return false
+    }
+
+    if (node.type !== 'ImportDeclaration') {
+      walk(node, {
+        enter(child) {
+          if (child.type === 'Identifier') referenced.add(child.name)
+        },
+      })
+    }
+    return true
+  })
+
+  // A module that refers to its own namespace imports itself, which rolldown
+  // leaves behind as `import "./a.d.ts"`. Without it, the namespace object
+  // stays, for the module alone.
+  const selfImport = kept.find(
+    (node): node is t.ImportDeclaration =>
+      node.type === 'ImportDeclaration' &&
+      !node.specifiers.length &&
+      importedFileName(node, chunk) === chunk.fileName,
+  )
+  if (referenced.has(namespace)) {
+    if (!selfImport) return patched
+    selfImport.specifiers.push(
+      b.ImportNamespaceSpecifier({ local: b.Identifier({ name: namespace }) }),
+    )
+  }
+
+  const isUnused = ({ local }: t.ImportDeclarationSpecifier) =>
+    reExported.has(local.name) && !referenced.has(local.name)
+  return kept.filter((node) => {
+    if (node.type !== 'ImportDeclaration' || !node.specifiers.some(isUnused)) {
+      return true
+    }
+    node.specifiers = node.specifiers.filter(
+      (specifier) => !isUnused(specifier),
+    )
+    return node.specifiers.length > 0
+  })
+}
+
+/** The file name of the chunk an import of a chunk refers to */
+function importedFileName(
+  node: t.ImportDeclaration,
+  chunk: RenderedChunk,
+): string {
+  return path.posix.join(path.posix.dirname(chunk.fileName), node.source.value)
+}
+
+/**
  * Handle `__exportAll` call
  */
 export function patchTsNamespace(
@@ -164,6 +292,21 @@ function getExportAllNamespace(
   return [source, exports] as const
 }
 
+function getReExport(node: t.ProgramStatement): false | [string, string] {
+  if (
+    node.type !== 'ExpressionStatement' ||
+    node.expression.type !== 'CallExpression' ||
+    !is.Identifier(node.expression.callee) ||
+    node.expression.callee.name !== '__reExport'
+  ) {
+    return false
+  }
+
+  const [target, source] = node.expression.arguments
+  if (!is.Identifier(target) || !is.Identifier(source)) return false
+  return [target.name, source.name]
+}
+
 /**
  * Handle `__reExport` call
  */
@@ -176,11 +319,13 @@ export function patchReExport(
     if (
       node.type === 'ImportDeclaration' &&
       node.specifiers.length === 1 &&
-      node.specifiers[0].type === 'ImportSpecifier' &&
+      (node.specifiers[0].type === 'ImportSpecifier' ||
+        node.specifiers[0].type === 'ImportNamespaceSpecifier') &&
       node.specifiers[0].local.type === 'Identifier' &&
       node.specifiers[0].local.name.endsWith('_exports')
     ) {
       // record: import { t as a_exports } from "..."
+      // record: import * as a_exports from "..."
       exportsNames.set(
         node.specifiers[0].local.name,
         node.specifiers[0].local.name,

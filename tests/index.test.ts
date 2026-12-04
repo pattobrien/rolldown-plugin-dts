@@ -1085,6 +1085,23 @@ test('namespace of a module re-exporting from lib', async () => {
   expect(snapshot).toMatchSnapshot()
 })
 
+// #228, #300
+test('namespace of a module re-exporting from lib, one chunk per module', async () => {
+  const cwd = path.resolve(dirname, 'fixtures/namespace-re-export-lib-modules')
+  const { snapshot } = await rolldownBuild(
+    ['index.ts', 'user.ts'],
+    [dts({ dtsOnly: true })],
+    { cwd },
+    { preserveModules: true },
+  )
+  expect(snapshot).toContain('import * as lib_d_exports from "./lib.js"')
+  expect(snapshot).toContain('import * as mid_d_exports from "./mid.js"')
+  expect(snapshot).toContain('import * as pure_d_exports from "./pure.js"')
+  expect(snapshot).not.toContain('declare namespace lib_d_exports')
+  expect(snapshot).not.toContain('declare namespace mid_d_exports')
+  expect(snapshot).toMatchSnapshot()
+})
+
 test('cyclic import', async () => {
   const cwd = path.resolve(dirname, 'fixtures/cyclic-import')
   const { snapshot } = await rolldownBuild(
