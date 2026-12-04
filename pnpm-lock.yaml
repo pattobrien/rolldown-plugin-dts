@@ -252,19 +252,6 @@ catalogs:
     zod:
       specifier: ^4.6.7
       version: 4.6.7
-  prod:
-    dts-resolver:
-      specifier: ^3.0.0
-      version: 3.0.0
-    get-tsconfig:
-      specifier: 5.0.0-beta.6
-      version: 5.0.0-beta.6
-    obug:
-      specifier: ^3.0.0
-      version: 3.0.0
-    yuku:
-      specifier: ^0.30.0
-      version: 0.30.0
 
 overrides:
   '@volar/language-core': ^2.4.31
@@ -276,16 +263,16 @@ importers:
   .:
     dependencies:
       dts-resolver:
-        specifier: catalog:prod
+        specifier: ^3.0.0
         version: 3.0.0
       get-tsconfig:
-        specifier: catalog:prod
+        specifier: 5.0.0-beta.6
         version: 5.0.0-beta.6
       obug:
-        specifier: catalog:prod
+        specifier: ^3.0.0
         version: 3.0.0
       yuku:
-        specifier: catalog:prod
+        specifier: ^0.30.0
         version: 0.30.0
     devDependencies:
       '@astrojs/ts-plugin':

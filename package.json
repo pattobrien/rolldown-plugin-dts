@@ -88,10 +88,10 @@
     }
   },
   "dependencies": {
-    "dts-resolver": "catalog:prod",
-    "get-tsconfig": "catalog:prod",
-    "obug": "catalog:prod",
-    "yuku": "catalog:prod"
+    "dts-resolver": "^3.0.0",
+    "get-tsconfig": "5.0.0-beta.6",
+    "obug": "^3.0.0",
+    "yuku": "^0.30.0"
   },
   "devDependencies": {
     "@astrojs/ts-plugin": "catalog:",
